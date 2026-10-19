@@ -1,104 +1,81 @@
-import { Directive, ElementRef, inject, input, OnChanges, OnDestroy, OnInit } from '@angular/core';
-import { InterpolationParameters, TranslateParser, TranslateService } from '@ngx-translate/core';
-
-import { getDefault } from './util';
+import { AfterViewInit, Directive, effect, ElementRef, inject, input, OnDestroy, Renderer2, SecurityContext, signal } from '@angular/core';
+import { DomSanitizer } from '@angular/platform-browser';
+import { InterpolationParameters, TranslateService } from '@ngx-translate/core';
 import { Subscription } from 'rxjs';
 import { TranslatePrefixDirective } from './translate-prefix.directive';
-import { getTranslateKey } from './translate-key';
+import { NgaTranslateService } from './translate.service';
 import { DefaultValue } from './translate.types';
 
-/**
- * A wrapper directive on top of the translation pipe as the inbuilt translation directive from ngx-translate is too verbose and buggy
- */
-@Directive({
-  standalone: true,
-  selector: '[ngaTranslate]',
-})
-export class TranslateDirective implements OnChanges, OnInit, OnDestroy {
-  ngaTranslate = input<string>();
-  translateValues = input<InterpolationParameters>();
-  translatePrefix = inject(TranslatePrefixDirective, { optional: true });
-  translateService = inject(TranslateService);
-  translateParser = inject(TranslateParser);
-  el = inject(ElementRef);
+@Directive({ selector: '[ngaTranslate]' })
+export class TranslateDirective implements AfterViewInit, OnDestroy {
+  readonly ngaTranslate = input<string | null>();
+  readonly translateValues = input<InterpolationParameters>();
+  readonly translateParams = input<InterpolationParameters>();
+  readonly translateDefault = input<DefaultValue>();
+  readonly translateLang = input<string>();
+  readonly translateHtml = input(false);
 
-  defaults?: DefaultValue | null;
-
-  onPrefixChange: Subscription | undefined;
-  onTranslationChange: Subscription | undefined;
-  onLangChange: Subscription | undefined;
-  onDefaultLangChange: Subscription | undefined;
-  onTranslationGets: Subscription[] = [];
-
-  translationNotFoundMessage = 'translation-not-found';
-
-  ngOnInit(): void {
-    this.onTranslationChange = this.translateService.onTranslationChange.subscribe(() => this.getTranslation());
-    this.onLangChange = this.translateService.onLangChange.subscribe(() => this.getTranslation());
-    this.onDefaultLangChange = this.translateService.onFallbackLangChange.subscribe(() => this.getTranslation());
-    this.onPrefixChange = this.translatePrefix?.onPrefixChange.subscribe(() => this.getTranslation());
-  }
-
-  ngOnChanges(): void {
-    this.getTranslation();
-  }
-
-  ngOnDestroy(): void {
-    this._dispose();
-  }
-
-  private getTranslation(): void {
-    if (!this.defaults) {
-      this.defaults = this.el.nativeElement.innerHTML;
-    }
-    const key = this.ngaTranslate();
-    if (!key) {
-      this.applyDefault('');
+  private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly renderer = inject(Renderer2);
+  private readonly sanitizer = inject(DomSanitizer);
+  private readonly translate = new NgaTranslateService();
+  private readonly translateCore = inject(TranslateService);
+  private readonly prefix = inject(TranslatePrefixDirective, { optional: true });
+  private readonly ready = signal(false);
+  private readonly refresh = signal(0);
+  private initialDefault = '';
+  private request?: Subscription;
+  private readonly refreshSubscription = this.translateCore.onTranslationRefresh.subscribe(() => this.refresh.update(value => value + 1));
+  private readonly renderEffect = effect(() => {
+    if (!this.ready()) {
       return;
     }
 
-    const translateKey = getTranslateKey(key, this.translatePrefix?.ngaTranslatePrefix());
-    const translateValues = this.translateValues();
+    this.refresh();
 
-    const onGet = this.translateService.get(translateKey, translateValues).subscribe({
-      next: (value: string) => {
-        if (value === translateKey) {
-          this.applyDefault(value);
-        } else {
-          this.el.nativeElement.innerHTML = value;
-        }
-      },
-      error: () => `${this.translationNotFoundMessage}[${translateKey}]`,
-    });
+    const key = this.ngaTranslate();
+    const params = this.translateParams() ?? this.translateValues();
+    const options = {
+      default: this.translateDefault() ?? this.initialDefault,
+      prefix: this.prefix?.ngaTranslatePrefix(),
+      lang: this.translateLang(),
+    };
 
-    this.onTranslationGets.push(onGet);
-  }
+    this.request?.unsubscribe();
 
-  private applyDefault(value: string): void {
-    this.el.nativeElement.innerHTML = getDefault(
-      this.translateParser,
-      this.translateService.getCurrentLang(),
-      this.defaults ?? undefined,
-      this.translateValues(),
-      value,
-    );
-  }
-
-  /**
-   * Clean any existing subscription to change events
-   */
-  private _dispose(): void {
-    this.onPrefixChange?.unsubscribe();
-    this.onPrefixChange = undefined;
-    this.onTranslationChange?.unsubscribe();
-    this.onTranslationChange = undefined;
-    this.onLangChange?.unsubscribe();
-    this.onLangChange = undefined;
-    this.onDefaultLangChange?.unsubscribe();
-    this.onDefaultLangChange = undefined;
-    for (const onTranslationGet of this.onTranslationGets) {
-      onTranslationGet.unsubscribe();
+    if (!key) {
+      this.write(this.translate.instant('', params, options));
+      return;
     }
-    this.onTranslationGets = [];
+
+    this.write(this.translate.instant(key, params, options));
+    this.request = this.translate.stream(key, params, options).subscribe(value => this.write(value));
+  });
+
+  ngAfterViewInit(): void {
+    this.initialDefault = this.element.nativeElement.textContent;
+    this.ready.set(true);
+  }
+
+  ngOnDestroy(): void {
+    this.request?.unsubscribe();
+    this.refreshSubscription.unsubscribe();
+    this.renderEffect.destroy();
+  }
+
+  private write(value: unknown): void {
+    let text = '';
+
+    if (typeof value === 'string') {
+      text = value;
+    } else if (value !== undefined) {
+      text = JSON.stringify(value);
+    }
+
+    if (this.translateHtml()) {
+      this.renderer.setProperty(this.element.nativeElement, 'innerHTML', this.sanitizer.sanitize(SecurityContext.HTML, text) ?? '');
+    } else {
+      this.renderer.setProperty(this.element.nativeElement, 'textContent', text);
+    }
   }
 }

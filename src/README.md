@@ -112,3 +112,25 @@ Feel free to open an issue or submit a pull request on GitHub.
 ## License
 
 ngaTranslate is licensed under the **MIT License**.
+
+## Version 22 API
+
+Requires `@ngx-translate/core@^18.1.0`. Configure Core with `provideTranslateService()`.
+
+```html
+{{ 'welcome' | ngaTranslate : { params: { name: user.name }, default: { en: 'Hello {{name}}' } } }}
+
+<span ngaTranslate="welcome" [translateParams]="{ name: user.name }" [translateDefault]="'Hello {{name}}'"></span>
+
+<div *ngaTranslateBlock="let t">{{ t('welcome', { name: user.name }, { default: 'Hello {{name}}' }) }}</div>
+
+<p ngaTranslateSlots="terms" [translateDefault]="'Read {{link}}'">
+  <ng-template ngaTranslateSlot="link"><a href="/terms">terms</a></ng-template>
+</p>
+```
+
+Slots also accept `<ng-template ngaTranslateDefault>Fallback content</ng-template>` as a complete fallback view when the key is missing.
+
+In TypeScript, inject `NgaTranslateService` for `instant`, `get`, `getAsync`, `stream`, and signal-based `translate`. Their third argument accepts `{ default, prefix, lang }` or a language string. The older pipe arguments and `[translateValues]` remain supported. Directive output is text by default; `[translateHtml]="true"` enables sanitized HTML. Use slots for links or controls. Provide `NgaTranslateService` alongside a child or isolated Core service when injecting it from TypeScript in that scope.
+
+`ngaTranslate(key, params, options)` provides the same signal API as a standalone function inside an Angular injection context.

@@ -1,6 +1,5 @@
-/* tslint:disable */
 import { InterpolationParameters, TranslateParser } from '@ngx-translate/core';
-import { DefaultObject, DefaultValue } from './translate.types';
+import { DefaultValue } from './translate.types';
 
 /**
  * Determines if two objects or two values are equivalent.
@@ -63,25 +62,23 @@ export function equals(o1: any, o2: any): boolean {
   return false;
 }
 
-/* tslint:enable */
-
-export function isDefined(value: any): boolean {
+export function isDefined(value: unknown): boolean {
   return typeof value !== 'undefined' && value !== null;
 }
 
-export function isObject(item: any): item is Record<any, any> {
+export function isObject(item: unknown): item is Record<string, unknown> {
   return !!item && typeof item === 'object' && !Array.isArray(item);
 }
 
-export function mergeDeep(target: any, source: any): any {
+export function mergeDeep(target: Record<string, unknown>, source: Record<string, unknown>): Record<string, unknown> {
   const output = Object.assign({}, target);
   if (isObject(target) && isObject(source)) {
-    Object.keys(source).forEach((key: any) => {
+    Object.keys(source).forEach((key: string) => {
       if (isObject(source[key])) {
         if (!(key in target)) {
           Object.assign(output, { [key]: source[key] });
         } else {
-          output[key] = mergeDeep(target[key], source[key]);
+          output[key] = mergeDeep(target[key] as Record<string, unknown>, source[key]);
         }
       } else {
         Object.assign(output, { [key]: source[key] });
@@ -92,7 +89,7 @@ export function mergeDeep(target: any, source: any): any {
 }
 
 export function exchangeParam(value?: string): string {
-  return value?.replace('[{', '{{').replace('}]', '}}') ?? '';
+  return value?.replace(/\[\{\s*([^{}]+?)\s*\}\]/g, '{{$1}}') ?? '';
 }
 
 export function normalizeJson(json: string): string {
@@ -101,12 +98,12 @@ export function normalizeJson(json: string): string {
 
 export function getDefault(
   parser: TranslateParser,
-  lang: string,
+  lang: string | null,
   defaults: DefaultValue | undefined,
   interpolateParams: InterpolationParameters | undefined,
   value: string,
 ): string {
-  if (typeof defaults === 'string' && defaults.length) {
+  if (typeof defaults === 'string') {
     let _default: string;
     try {
       defaults = JSON.parse(normalizeJson(defaults));
@@ -118,16 +115,19 @@ export function getDefault(
     } catch {
       _default = defaults as string;
     }
-    return parser.interpolate(exchangeParam(_default), interpolateParams) ?? '';
+    return parser.interpolate(exchangeParam(_default), interpolateParams, { key: value, lang: lang ?? undefined }) ?? '';
   } else if (defaults) {
     let _default: string;
-    const _defaults = defaults as DefaultObject;
-    if (lang in _defaults) {
+    const _defaults = defaults;
+    if (Object.keys(_defaults).length === 0) {
+      return value;
+    }
+    if (lang && lang in _defaults) {
       _default = _defaults[lang];
     } else {
       _default = Object.values(_defaults)[0];
     }
-    return parser.interpolate(exchangeParam(_default), interpolateParams) ?? '';
+    return parser.interpolate(exchangeParam(_default), interpolateParams, { key: value, lang: lang ?? undefined }) ?? '';
   } else {
     return value;
   }

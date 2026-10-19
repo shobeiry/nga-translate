@@ -14,8 +14,10 @@ It is a wrapper for the popular **ngx-translate** library and adds useful featur
 
 ## Compatibility
 
-- Angular: 17–20
-- ngx-translate: 17.x
+- Angular: >=18.0.0 <23.0.0
+- ngx-translate: ^18.1.0
+
+The built package was compiled in a consumer with Angular 18, 19, 20, and 21; the library test suite runs on Angular 22.
 
 ---
 
@@ -172,3 +174,37 @@ npm test
 ## License
 
 ngaTranslate is licensed under the **MIT License**.
+
+## Version 22 migration
+
+Version 22 requires `@ngx-translate/core` 18.1 or later in the 18.x series. Configure Core with `provideTranslateService()`; `NgaTranslateModule` remains available for template imports.
+
+The pipe still accepts the legacy `key | ngaTranslate : default : params` form. For new code, use an options object so parameters and defaults are unambiguous:
+
+```html
+{{ 'user.welcome' | ngaTranslate : { params: { name: user.name }, default: { en: 'Hello {{name}}', fa: 'سلام {{name}}' } } }}
+```
+
+A bare object in the second pipe argument remains a language-to-default map. Use `{ params: ... }` when there is no local default. The pipe can return object translations from Core; it no longer declares a string-only result.
+
+The directive supports `[translateParams]`, `[translateDefault]`, and `[translateLang]`. `[translateValues]` and the element's initial text as a default remain supported. It writes translation text with `textContent` by default. Use `[translateHtml]="true"` to render sanitized HTML explicitly, or slots for interactive content:
+
+```html
+<p ngaTranslateSlots="terms" [translateDefault]="'Read {{link}}'">
+  <ng-template ngaTranslateSlot="link"><a href="/terms">terms</a></ng-template>
+</p>
+```
+
+For a complete fallback view, put `<ng-template ngaTranslateDefault>Fallback content</ng-template>` inside `ngaTranslateSlots`. It is used when the key is missing and `[translateDefault]` is not set.
+
+For translations in TypeScript, inject `NgaTranslateService`. Its `instant`, `get`, `getAsync`, `stream`, and `translate` methods accept Core-style parameters and a third argument containing `default`, `prefix`, or `lang`. A language string in the third argument is also accepted. Use `TranslateService` directly for Core's language and loader APIs. When providing a child or isolated Core service, provide `NgaTranslateService` in that same injector for TypeScript consumers.
+
+The standalone `ngaTranslate(key, params, options)` function returns the same reactive signal when called in an Angular injection context.
+
+```typescript
+readonly title = inject(NgaTranslateService).translate('user.title', undefined, {
+  default: { en: 'Users', fa: 'کاربران' }
+});
+```
+
+`*ngaTranslateBlock="let t"` offers an inline translator with a third options argument: `t('key', params, { default: 'Fallback' })`.

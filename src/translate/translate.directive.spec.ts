@@ -1,32 +1,31 @@
 import { Component, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { TranslateLoader, TranslateModule, TranslateService } from '@ngx-translate/core';
-import { of } from 'rxjs';
+import { provideTranslateLoader, provideTranslateService, TranslateNoOpLoader, TranslateService } from '@ngx-translate/core';
 
 import { TranslateDirective } from './translate.directive';
 import { TranslatePrefixDirective } from './translate-prefix.directive';
-import { createFixture, setPrefix, useLang } from './utils.spec';
+import { createFixture, setPrefix, useLang } from './test-helpers';
 
 class DefaultComponent {
   public prefix = signal<string>('');
 }
 
 @Component({
-  standalone: true,
+  selector: 'directive-default-component',
   imports: [TranslateDirective, TranslatePrefixDirective],
   template: `<div [ngaTranslatePrefix]="prefix()"><p ngaTranslate>Hello, world!</p></div>`,
 })
 class DirectiveDefaultComponent extends DefaultComponent {}
 
 @Component({
-  standalone: true,
+  selector: 'directive-with-key-component',
   imports: [TranslateDirective, TranslatePrefixDirective],
   template: `<div [ngaTranslatePrefix]="prefix()"><p ngaTranslate="test">Hello, world!</p></div>`,
 })
 class DirectiveWithKeyComponent extends DefaultComponent {}
 
 @Component({
-  standalone: true,
+  selector: 'directive-with-key-and-param-component',
   imports: [TranslateDirective, TranslatePrefixDirective],
   template: `<div [ngaTranslatePrefix]="prefix()">
     <p ngaTranslate="test" [translateValues]="{ p1: 'world' }">Hello, [&lcub; p1 &rcub;]!</p>
@@ -35,7 +34,7 @@ class DirectiveWithKeyComponent extends DefaultComponent {}
 class DirectiveWithKeyAndParamComponent extends DefaultComponent {}
 
 @Component({
-  standalone: true,
+  selector: 'directive-with-key-and-object-default-and-param-component',
   imports: [TranslateDirective, TranslatePrefixDirective],
   template: `<div [ngaTranslatePrefix]="prefix()">
     <p ngaTranslate="test" [translateValues]="{ p1: 'world' }">
@@ -45,17 +44,30 @@ class DirectiveWithKeyAndParamComponent extends DefaultComponent {}
 })
 class DirectiveWithKeyAndObjectDefaultAndParamComponent extends DefaultComponent {}
 
+@Component({
+  selector: 'directive-explicit-default-component',
+  imports: [TranslateDirective],
+  template: `<p ngaTranslate="missing" [translateParams]="{ name: 'Sam' }" [translateDefault]="'<b>Hello {{name}}</b>'"></p>`,
+})
+class DirectiveExplicitDefaultComponent {}
+
+@Component({
+  selector: 'directive-html-default-component',
+  imports: [TranslateDirective],
+  template: `<p ngaTranslate="missing" [translateHtml]="true" [translateDefault]="'<b>Hello</b><img src=x onerror=alert(1)>'"></p>`,
+})
+class DirectiveHtmlDefaultComponent {}
+
 const text = (fixture: ComponentFixture<any>): string => fixture.nativeElement.querySelector('p')?.textContent?.trim() as string;
 
 describe('TranslateDirective', () => {
   let translate: TranslateService;
-  const loader: TranslateLoader = { getTranslation: () => of({}) };
 
   beforeEach(() => {
     TestBed.configureTestingModule({
-      imports: [
-        TranslateModule.forRoot({
-          loader: { provide: TranslateLoader, useValue: loader },
+      providers: [
+        provideTranslateService({
+          loader: provideTranslateLoader(() => new TranslateNoOpLoader()),
         }),
       ],
     });
@@ -85,6 +97,18 @@ describe('TranslateDirective', () => {
     setPrefix(fixture, 'test');
     expect(text(fixture)).toBe(defaultValue);
     /* endregion */
+  });
+
+  it('uses explicit parameters and renders translation markup as text', () => {
+    const fixture = createFixture(DirectiveExplicitDefaultComponent);
+    expect(text(fixture)).toBe('<b>Hello Sam</b>');
+    expect(fixture.nativeElement.querySelector('p b')).toBeNull();
+  });
+
+  it('sanitizes HTML when explicitly enabled', () => {
+    const fixture = createFixture(DirectiveHtmlDefaultComponent);
+    expect(fixture.nativeElement.querySelector('p b').textContent).toBe('Hello');
+    expect(fixture.nativeElement.querySelector('p img').hasAttribute('onerror')).toBe(false);
   });
 
   it('should show key value when key is found', () => {

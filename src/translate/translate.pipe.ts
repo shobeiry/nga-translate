@@ -1,169 +1,118 @@
-import { ChangeDetectorRef, Injectable, OnDestroy, Optional, Pipe, PipeTransform } from '@angular/core';
+import { ChangeDetectorRef, inject, OnDestroy, Pipe, PipeTransform, Signal } from '@angular/core';
+import { InterpolationParameters, TranslateService, Translation } from '@ngx-translate/core';
 import { Subscription } from 'rxjs';
-import { InterpolationParameters, TranslateParser, TranslateService, TranslationChangeEvent } from '@ngx-translate/core';
-import { equals, getDefault, isDefined, normalizeJson } from './util';
 import { TranslatePrefixDirective } from './translate-prefix.directive';
-import { getTranslateKey } from './translate-key';
-import { DefaultObject, DefaultValue, Params } from './translate.types';
+import { NgaTranslateService } from './translate.service';
+import { DefaultObject, DefaultValue, NgaTranslatePipeOptions, Params } from './translate.types';
+import { equals, normalizeJson } from './util';
 
-@Injectable({ providedIn: 'root' })
-@Pipe({
-  standalone: true,
-  name: 'ngaTranslate',
-  pure: false, // required to update the value when the promise is resolved
-})
+@Pipe({ name: 'ngaTranslate', pure: false })
 export class TranslatePipe implements PipeTransform, OnDestroy {
-  value: string = '';
-  lastKey: string | DefaultObject | null = null;
-  lastParams?: InterpolationParameters | string;
-  lastDefaults?: DefaultValue;
-  onTranslation: Subscription | undefined;
-  onTranslationChange: Subscription | undefined;
-  onLangChange: Subscription | undefined;
-  onDefaultLangChange: Subscription | undefined;
-  onPrefixChange: Subscription | undefined;
+  private readonly translate = new NgaTranslateService();
+  private readonly core = inject(TranslateService);
+  private readonly ref = inject(ChangeDetectorRef);
+  private readonly prefix = inject(TranslatePrefixDirective, { optional: true });
+  private value: Translation = '';
+  private currentKey: string | DefaultObject | null | undefined;
+  private currentDefault?: DefaultValue | NgaTranslatePipeOptions;
+  private currentParams?: Params;
+  private currentPrefix?: string | null;
+  private translationSignal?: Signal<Translation>;
+  private lastSignalValue: Translation;
+  private subscription?: Subscription;
+  private readonly prefixSubscription = this.prefix?.onPrefixChange.subscribe(() => {
+    this.currentKey = undefined;
+    this.ref.markForCheck();
+  });
 
-  constructor(
-    private translate: TranslateService,
-    private parser: TranslateParser,
-    private _ref: ChangeDetectorRef,
-    @Optional() private translatePrefixDirective?: TranslatePrefixDirective,
-  ) {}
-
-  updateValue(key: string | DefaultObject, defaults?: DefaultValue, interpolateParams?: InterpolationParameters): void {
-    const translateKey = typeof key === 'string' ? getTranslateKey(key, this.translatePrefixDirective?.ngaTranslatePrefix()) : '';
-
-    const onTranslation = (res?: string): void => {
-      const value = res ?? translateKey;
-
-      if (value === translateKey) {
-        this.applyDefault(defaults, interpolateParams, value);
-      } else {
-        this.value = value;
-      }
-
-      this.lastKey = key as string;
-      this._ref.markForCheck();
-    };
-
-    if (typeof key === 'string') {
-      this.onTranslation?.unsubscribe();
-      this.onTranslation = this.translate.get(translateKey, interpolateParams).subscribe(onTranslation);
-    } else {
-      this.applyDefault(key, interpolateParams, JSON.stringify(key));
-    }
-  }
-
-  transform(query: string, defaults?: DefaultValue, params?: Params): any;
-  transform(defaults: DefaultObject, params?: Params): any;
-  transform(query: string | DefaultObject, defaults?: DefaultValue, params?: Params): any {
-    if (typeof query === 'string' && !query.length) {
-      return query;
+  transform(query: string | null | undefined, options?: NgaTranslatePipeOptions): Translation;
+  transform(query: string, defaults?: DefaultValue, params?: Params): Translation;
+  transform(defaults: DefaultObject, params?: Params): Translation;
+  transform(
+    query: string | DefaultObject | null | undefined,
+    defaults?: DefaultValue | NgaTranslatePipeOptions,
+    params?: Params,
+  ): Translation {
+    if (query == null || query === '') {
+      return '';
     }
 
-    // if we ask another time for the same key, return the last value
-    if (equals(query, this.lastKey) && equals(params, this.lastParams) && equals(defaults, this.lastDefaults)) {
+    const prefix = this.prefix?.ngaTranslatePrefix();
+    if (
+      equals(query, this.currentKey) &&
+      equals(defaults, this.currentDefault) &&
+      equals(params, this.currentParams) &&
+      prefix === this.currentPrefix
+    ) {
+      return this.readValue();
+    }
+
+    this.currentKey = query;
+    this.currentDefault = defaults;
+    this.currentParams = params;
+    this.currentPrefix = prefix;
+    this.subscription?.unsubscribe();
+    this.translationSignal = undefined;
+
+    const options = isPipeOptions(defaults) ? defaults : { default: typeof query === 'string' ? defaults : query };
+    const parameters = toParams(options.params ?? (typeof query === 'string' ? params : defaults));
+
+    // When the provided key is not a string—that is, when a translations object has been passed as the input.
+    if (typeof query !== 'string') {
+      this.value = this.translate.instant('', parameters, { default: query });
+      this.subscription = this.core.onTranslationRefresh.subscribe(() => {
+        this.value = this.translate.instant('', parameters, { default: query });
+        this.ref.markForCheck();
+      });
       return this.value;
     }
 
-    if (typeof query === 'object') {
-      params = defaults;
-    }
+    const resolved = { ...options, prefix: options.prefix ?? prefix };
+    this.translationSignal = this.translate.translate(query, parameters, resolved);
+    this.lastSignalValue = this.translationSignal();
+    this.value = this.lastSignalValue;
 
-    let interpolateParams: InterpolationParameters | undefined = undefined;
+    this.subscription = this.translate.stream(query, parameters, resolved).subscribe(value => {
+      this.value = value;
+      this.ref.markForCheck();
+    });
 
-    if (isDefined(params)) {
-      if (typeof params === 'string' && params.length) {
-        // we accept objects written in the template such as {n:1}, {'n':1}, {n:'v'}
-        // which is why we might need to change it to real JSON objects such as {"n":1} or {"n":"v"}
-        try {
-          interpolateParams = JSON.parse(normalizeJson(params));
-        } catch (e) {
-          throw new SyntaxError(`Wrong parameter in TranslatePipe. Expected a valid object, received: ${params}`);
-        }
-      } else if (typeof params === 'object' && !Array.isArray(params)) {
-        interpolateParams = params;
-      }
-    }
-
-    // store the query, in case it changes
-    this.lastKey = query;
-
-    // store the params, in case they change
-    this.lastParams = params;
-
-    // store the defaults, in case they change
-    this.lastDefaults = defaults;
-
-    // set the value
-    this.updateValue(query, defaults, interpolateParams);
-
-    // if there is a subscription to onLangChange, clean it
-    this._dispose();
-
-    // subscribe to onTranslationChange event, in case the translations change
-    if (!this.onTranslationChange) {
-      this.onTranslationChange = this.translate.onTranslationChange.subscribe((event: TranslationChangeEvent) => {
-        if (this.lastKey && event.lang === this.translate.getCurrentLang()) {
-          this.lastKey = null;
-          this.updateValue(query, defaults, interpolateParams);
-        }
-      });
-    }
-
-    if (!this.onLangChange) {
-      this.onLangChange = this.translate.onLangChange.subscribe(() => {
-        if (this.lastKey) {
-          this.lastKey = null;
-          this.updateValue(query, defaults, interpolateParams);
-        }
-      });
-    }
-
-    // subscribe to onDefaultLangChange event, in case the default language changes
-    if (!this.onDefaultLangChange) {
-      this.onDefaultLangChange = this.translate.onFallbackLangChange.subscribe(() => {
-        if (this.lastKey) {
-          this.lastKey = null; // we want to make sure it doesn't return the same value until it's been updated
-          this.updateValue(query, defaults, interpolateParams);
-        }
-      });
-    }
-
-    // subscribe to onPrefixChange event, in case the default language changes
-    if (!this.onPrefixChange) {
-      this.onPrefixChange = this.translatePrefixDirective?.onPrefixChange.subscribe(() => {
-        if (this.lastKey) {
-          this.lastKey = null;
-          this.updateValue(query, defaults, interpolateParams);
-        }
-      });
-    }
-
-    return this.value;
+    return this.readValue();
   }
 
   ngOnDestroy(): void {
-    this._dispose();
+    this.subscription?.unsubscribe();
+    this.prefixSubscription?.unsubscribe();
   }
 
-  private applyDefault(defaults: DefaultValue | undefined, interpolateParams: InterpolationParameters | undefined, value: string): void {
-    this.value = getDefault(this.parser, this.translate.getCurrentLang(), defaults, interpolateParams, value);
+  private readValue(): Translation {
+    if (this.translationSignal) {
+      const current = this.translationSignal();
+      if (!Object.is(current, this.lastSignalValue)) {
+        this.lastSignalValue = current;
+        this.value = current;
+      }
+    }
+    return this.value;
   }
+}
 
-  /**
-   * Clean any existing subscription to change events
-   */
-  private _dispose(): void {
-    this.onTranslationChange?.unsubscribe();
-    this.onTranslationChange = undefined;
-    this.onTranslation?.unsubscribe();
-    this.onTranslation = undefined;
-    this.onDefaultLangChange?.unsubscribe();
-    this.onDefaultLangChange = undefined;
-    this.onLangChange?.unsubscribe();
-    this.onLangChange = undefined;
-    this.onPrefixChange?.unsubscribe();
-    this.onPrefixChange = undefined;
+function isPipeOptions(value: unknown): value is NgaTranslatePipeOptions {
+  return (
+    value !== null &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    ('default' in value || 'params' in value || 'lang' in value || 'prefix' in value)
+  );
+}
+
+function toParams(params: unknown): InterpolationParameters | undefined {
+  if (typeof params === 'string' && params.length) {
+    try {
+      return JSON.parse(normalizeJson(params)) as InterpolationParameters;
+    } catch {
+      throw new SyntaxError(`Wrong parameter in TranslatePipe. Expected a valid object, received: ${params}`);
+    }
   }
+  return params !== null && typeof params === 'object' && !Array.isArray(params) ? params : undefined;
 }
